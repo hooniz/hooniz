@@ -9,7 +9,6 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/📍_Kazan,_Russia-1f2937?style=for-the-badge" alt="Location"/>
   <a href="mailto:an.step1234@gmail.com"><img src="https://img.shields.io/badge/Email-an.step1234@gmail.com-7F00FF?style=for-the-badge&logo=gmail&logoColor=white" alt="Email"/></a>
   <img src="https://komarev.com/ghpvc/?username=hooniz&style=for-the-badge&color=00C6FF&label=Profile+views" alt="Profile views"/>
 </p>
