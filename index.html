@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Проектор для рисования</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg: rgba(20,20,20,.82); --fg: #fff; --accent: #ffb020; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--fg);
+    font: 15px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden;
+    overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #stage { position: fixed; inset: 0; overflow: hidden; }
+  #stage.paper { background: #fff; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #stage.paper video { display: none; }
+  #overlay { position: absolute; left: 50%; top: 50%; transform-origin: 0 0; pointer-events: none;
+    max-width: none; will-change: transform, opacity; }
+  #grid { position: absolute; inset: 0; pointer-events: none; display: none;
+    background-image: linear-gradient(rgba(255,255,255,.35) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(255,255,255,.35) 1px, transparent 1px);
+    background-size: 25% 25%; background-position: center; }
+  #stage.paper #grid { background-image: linear-gradient(rgba(0,0,0,.25) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(0,0,0,.25) 1px, transparent 1px); }
+
+  .bar { position: fixed; left: 0; right: 0; display: flex; gap: 8px; align-items: center;
+    padding: 10px 12px; z-index: 5; flex-wrap: wrap; justify-content: center; transition: opacity .2s; }
+  #top { top: 0; padding-top: max(10px, env(safe-area-inset-top)); }
+  #bottom { bottom: 0; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .hidden-ui .bar, .hidden-ui #hint { opacity: 0; pointer-events: none; }
+
+  button, label.btn { appearance: none; border: 0; background: var(--bg); color: var(--fg);
+    border-radius: 14px; padding: 10px 14px; font: inherit; font-weight: 600; cursor: pointer;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); min-height: 44px;
+    display: inline-flex; align-items: center; gap: 6px; }
+  button.on { background: var(--accent); color: #000; }
+  button:active, label.btn:active { transform: scale(.96); }
+  .panel { background: var(--bg); border-radius: 16px; padding: 8px 14px; display: flex; gap: 10px;
+    align-items: center; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  .panel span { min-width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: min(46vw, 260px); accent-color: var(--accent); }
+  input[type=file], [hidden] { display: none !important; }
+
+  #hint { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 4;
+    width: min(88vw, 420px); background: var(--bg); border-radius: 20px; padding: 22px; text-align: center;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  #hint h1 { font-size: 20px; margin: 0 0 10px; }
+  #hint p { margin: 8px 0; opacity: .85; }
+  #hint .big { margin-top: 14px; font-size: 17px; padding: 14px 20px; background: var(--accent); color: #000; }
+  #toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 9;
+    background: var(--bg); padding: 10px 16px; border-radius: 12px; opacity: 0; transition: opacity .25s;
+    pointer-events: none; max-width: 90vw; text-align: center; }
+  #toast.show { opacity: 1; }
+  #showui { position: fixed; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 6;
+    display: none; opacity: .5; }
+  .hidden-ui #showui { display: inline-flex; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <img id="overlay" alt="">
+  <div id="grid"></div>
+</div>
+
+<div id="hint">
+  <h1>✏️ Проектор для рисования</h1>
+  <p>Поставь телефон над листом бумаги, выбери картинку — она наложится на изображение с камеры, и её можно обводить.</p>
+  <p>Одним пальцем — двигать, двумя — масштаб и поворот. Потом нажми 🔒, чтобы случайно не сдвинуть.</p>
+  <label class="btn big" for="file">🖼️ Выбрать картинку</label>
+</div>
+
+<div id="top" class="bar">
+  <label class="btn" for="file" title="Выбрать картинку">🖼️</label>
+  <button id="btnCam" title="Камера / белый экран">📷 Камера</button>
+  <button id="btnSwitch" title="Переключить камеру">🔄</button>
+  <button id="btnTorch" title="Фонарик" hidden>🔦</button>
+  <button id="btnLock" title="Заблокировать картинку">🔓</button>
+  <button id="btnHide" title="Скрыть панели">👁️</button>
+</div>
+
+<div id="bottom" class="bar">
+  <div class="panel">🌗<input id="opacity" type="range" min="0" max="100" value="50"><span id="opv">50%</span></div>
+  <button id="btnFlip" title="Отразить">↔️</button>
+  <button id="btnOutline" title="Контур (только линии)">✒️</button>
+  <button id="btnGrid" title="Сетка">#</button>
+  <button id="btnReset" title="Сбросить положение">⟲</button>
+</div>
+
+<button id="showui" title="Показать панели">👁️</button>
+<input id="file" type="file" accept="image/*">
+<div id="toast"></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), video = $('video'), img = $('overlay');
+  const state = { x: 0, y: 0, scale: 1, rot: 0, flip: 1, locked: false, facing: 'environment',
+                  stream: null, camOn: true, outline: false, srcURL: null, outlineURL: null };
+
+  const toast = (t) => { const el = $('toast'); el.textContent = t; el.classList.add('show');
+    clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 2200); };
+
+  // ---------- Камера ----------
+  async function startCamera() {
+    stopCamera();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast(location.protocol !== 'https:' ? 'Камера работает только по https' : 'Камера недоступна в этом браузере');
+      setPaper(true); return;
+    }
+    try {
+      state.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: state.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      video.srcObject = state.stream;
+      await video.play().catch(() => {});
+      const track = state.stream.getVideoTracks()[0];
+      const caps = track.getCapabilities?.() || {};
+      $('btnTorch').hidden = !caps.torch;
+      $('btnTorch').classList.remove('on');
+      video.style.transform = state.facing === 'user' ? 'scaleX(-1)' : '';
+    } catch (e) {
+      toast('Нет доступа к камере — включён белый экран');
+      setPaper(true);
+    }
+  }
+  function stopCamera() {
+    state.stream?.getTracks().forEach(t => t.stop());
+    state.stream = null; video.srcObject = null;
+  }
+  function setPaper(paper) {
+    state.camOn = !paper;
+    stage.classList.toggle('paper', paper);
+    $('btnCam').textContent = paper ? '⬜ Белый экран' : '📷 Камера';
+    if (paper) stopCamera();
+  }
+  $('btnCam').onclick = () => { if (state.camOn) setPaper(true); else { setPaper(false); startCamera(); } };
+  $('btnSwitch').onclick = () => {
+    state.facing = state.facing === 'environment' ? 'user' : 'environment';
+    if (!state.camOn) setPaper(false);
+    startCamera();
+  };
+  $('btnTorch').onclick = async () => {
+    const track = state.stream?.getVideoTracks()[0]; if (!track) return;
+    const on = !$('btnTorch').classList.contains('on');
+    try { await track.applyConstraints({ advanced: [{ torch: on }] }); $('btnTorch').classList.toggle('on', on); }
+    catch { toast('Фонарик не поддерживается'); }
+  };
+
+  // ---------- Картинка ----------
+  $('file').onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    if (state.srcURL) URL.revokeObjectURL(state.srcURL);
+    state.srcURL = URL.createObjectURL(f);
+    state.outlineURL = null;
+    img.onload = () => { $('hint').style.display = 'none'; fit(); apply(); };
+    img.src = state.srcURL;
+    if (state.outline) makeOutline();
+    if (state.camOn && !state.stream) startCamera();
+    requestWakeLock();
+    e.target.value = '';
+  };
+
+  function fit() {
+    const w = img.naturalWidth, h = img.naturalHeight; if (!w) return;
+    state.scale = Math.min(innerWidth / w, innerHeight / h) * 0.85;
+    state.x = 0; state.y = 0; state.rot = 0;
+  }
+  function apply() {
+    const w = img.naturalWidth, h = img.naturalHeight;
+    img.style.transform = `translate(${state.x}px, ${state.y}px) rotate(${state.rot}rad) ` +
+      `scale(${state.scale * state.flip}, ${state.scale}) translate(${-w / 2}px, ${-h / 2}px)`;
+    img.style.opacity = $('opacity').value / 100;
+  }
+
+  // Контур: выделяем края (Собель), чёрные линии на прозрачном фоне
+  function makeOutline() {
+    const src = new Image();
+    src.onload = () => {
+      const maxSide = 1600, k = Math.min(1, maxSide / Math.max(src.width, src.height));
+      const w = Math.round(src.width * k), h = Math.round(src.height * k);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d'); ctx.drawImage(src, 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h), p = d.data, g = new Float32Array(w * h);
+      for (let i = 0; i < w * h; i++) g[i] = p[i*4]*.299 + p[i*4+1]*.587 + p[i*4+2]*.114;
+      const out = ctx.createImageData(w, h), o = out.data;
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x;
+        const gx = -g[i-w-1] - 2*g[i-1] - g[i+w-1] + g[i-w+1] + 2*g[i+1] + g[i+w+1];
+        const gy = -g[i-w-1] - 2*g[i-w] - g[i-w+1] + g[i+w-1] + 2*g[i+w] + g[i+w+1];
+        const m = Math.min(255, Math.hypot(gx, gy) * 1.2);
+        const a = m < 40 ? 0 : m;
+        const col = state.camOn ? 255 : 0; // на камере белые линии, на бумаге чёрные
+        o[i*4] = o[i*4+1] = o[i*4+2] = col; o[i*4+3] = a;
+      }
+      ctx.putImageData(out, 0, 0);
+      c.toBlob(b => {
+        state.outlineURL = URL.createObjectURL(b);
+        const s = state.scale * (img.naturalWidth || w) / w;
+        img.onload = () => { state.scale = s; apply(); };
+        img.src = state.outlineURL;
+      });
+    };
+    src.src = state.srcURL;
+  }
+  $('btnOutline').onclick = () => {
+    if (!state.srcURL) return toast('Сначала выбери картинку');
+    state.outline = !state.outline;
+    $('btnOutline').classList.toggle('on', state.outline);
+    if (state.outline) makeOutline();
+    else {
+      const prevW = img.naturalWidth;
+      const tmp = new Image();
+      tmp.onload = () => { state.scale = state.scale * prevW / tmp.naturalWidth;
+        img.onload = apply; img.src = state.srcURL; };
+      tmp.src = state.srcURL;
+    }
+  };
+
+  $('opacity').oninput = (e) => { $('opv').textContent = e.target.value + '%'; apply(); };
+  $('btnFlip').onclick = () => { state.flip *= -1; $('btnFlip').classList.toggle('on', state.flip < 0); apply(); };
+  $('btnGrid').onclick = () => { const on = !$('btnGrid').classList.contains('on');
+    $('btnGrid').classList.toggle('on', on); $('grid').style.display = on ? 'block' : 'none'; };
+  $('btnReset').onclick = () => { if (state.locked) return toast('Сначала разблокируй 🔓'); fit(); apply(); };
+  $('btnLock').onclick = () => { state.locked = !state.locked;
+    $('btnLock').textContent = state.locked ? '🔒' : '🔓'; $('btnLock').classList.toggle('on', state.locked);
+    toast(state.locked ? 'Картинка зафиксирована' : 'Можно двигать'); };
+  $('btnHide').onclick = () => document.body.classList.add('hidden-ui');
+  $('showui').onclick = () => document.body.classList.remove('hidden-ui');
+
+  // ---------- Жесты: перетаскивание, масштаб, поворот ----------
+  const pts = new Map(); let start = null;
+  const snapshot = () => {
+    const a = [...pts.values()];
+    const s = { x: state.x, y: state.y, scale: state.scale, rot: state.rot, cx: a[0].x, cy: a[0].y };
+    if (a.length >= 2) {
+      s.cx = (a[0].x + a[1].x) / 2; s.cy = (a[0].y + a[1].y) / 2;
+      s.dist = Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y);
+      s.ang = Math.atan2(a[1].y - a[0].y, a[1].x - a[0].x);
+    }
+    return s;
+  };
+  stage.addEventListener('pointerdown', e => {
+    if (state.locked || !img.src) return;
+    stage.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); start = snapshot();
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId) || state.locked) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const a = [...pts.values()];
+    if (a.length === 1) {
+      state.x = start.x + a[0].x - start.cx; state.y = start.y + a[0].y - start.cy;
+    } else {
+      const cx = (a[0].x + a[1].x) / 2, cy = (a[0].y + a[1].y) / 2;
+      const dist = Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y);
+      const ang = Math.atan2(a[1].y - a[0].y, a[1].x - a[0].x);
+      const k = dist / start.dist, dr = ang - start.ang;
+      // вращение/масштаб вокруг центра между пальцами
+      const ox = innerWidth / 2, oy = innerHeight / 2;
+      const px = start.x + ox - start.cx, py = start.y + oy - start.cy;
+      const cos = Math.cos(dr), sin = Math.sin(dr);
+      state.x = cx - ox + (px * cos - py * sin) * k;
+      state.y = cy - oy + (px * sin + py * cos) * k;
+      state.scale = start.scale * k; state.rot = start.rot + dr;
+    }
+    apply();
+  });
+  const up = e => { pts.delete(e.pointerId); if (pts.size) start = snapshot(); };
+  stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  // колёсико мыши (для компьютера): масштаб, с Shift — поворот
+  stage.addEventListener('wheel', e => {
+    if (state.locked || !img.src) return; e.preventDefault();
+    if (e.shiftKey) state.rot += e.deltaY * 0.002; else state.scale *= Math.exp(-e.deltaY * 0.0015);
+    apply();
+  }, { passive: false });
+
+  // ---------- Не гасить экран ----------
+  let wakeLock = null;
+  async function requestWakeLock() {
+    try { if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => wakeLock = null); } } catch {}
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { requestWakeLock(); if (state.camOn) startCamera(); }
+  });
+  addEventListener('resize', apply);
+
+  startCamera();
+})();
+</script>
+</body>
+</html>
